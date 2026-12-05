@@ -1,35 +1,3 @@
-r"""Part A1 — Token specification loader and validator.
-
-A token specification is a JSON object:
-
-{
-  "tokens": [
-    {"name": "WS",    "regex": "( |\t|\n)*",        "skip": true},
-    {"name": "FLOAT", "regex": "<digit>*.<digit>*", "skip": false},
-    {"name": "INT",   "regex": "<digit>*",          "skip": false},
-    {"name": "IDENT", "regex": "<letter>(<letter>|<digit>|_)*", "skip": false},
-    {"name": "OP",    "regex": "==|=|\+|-|\*|/|<|>", "skip": false}
-  ]
-}
-
-Regex syntax (a small extension of Sipser §1.3):
-  literals          letters, digits, and the operator characters + - * / < > =
-                    when they are NOT acting as operators (use \\ to escape
-                    operator chars: \\* means literal asterisk)
-  <letter>          shorthand class: a-z A-Z
-  <digit>           shorthand class: 0-9
-  a|b               union
-  ab                concatenation
-  a*                Kleene star (in this spec: ONE or more repetitions, i.e.
-                    the regular operation a(a)*  — "plus" — because a token
-                    must be non-empty; see README §A2)
-  ( ... )           grouping
-  Precedence: * > concatenation > |
-
-`skip: true` token classes (typically whitespace/comments) are recognized
-and discarded by the scanner instead of being emitted.
-"""
-
 from __future__ import annotations
 
 import json
@@ -38,7 +6,7 @@ from pathlib import Path
 
 
 class SpecError(ValueError):
-    """Raised when a token specification is invalid."""
+    pass
 
 
 @dataclass
@@ -57,20 +25,106 @@ class TokenSpec:
         return [t.name for t in self.tokens]
 
 
+def _validate_regex_surface(regex: str) -> None:
+    if not isinstance(regex, str) or regex == "":
+        raise SpecError("Token regex must be a non-empty string.")
+
+    depth = 0
+    i = 0
+    n = len(regex)
+    while i < n:
+        ch = regex[i]
+        if ch == "\\":
+            if i + 1 >= n:
+                raise SpecError(f"Trailing backslash in regex: {regex!r}")
+            i += 2
+            continue
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                raise SpecError(f"Unbalanced closing parenthesis in regex: {regex!r}")
+        elif ch == "<":
+            close_idx = regex.find(">", i + 1)
+            if close_idx != -1:
+                inner = regex[i + 1 : close_idx]
+                if inner.isalpha():
+                    tag = regex[i : close_idx + 1]
+                    if tag not in ("<letter>", "<digit>"):
+                        raise SpecError(f"Unknown shorthand class {tag!r} in regex: {regex!r}")
+                    i = close_idx + 1
+                    continue
+        i += 1
+
+    if depth != 0:
+        raise SpecError(f"Unbalanced parentheses in regex: {regex!r}")
+
+    try:
+        from .regex_compiler import RegexSyntaxError, parse
+        try:
+            parse(regex)
+        except NotImplementedError:
+            pass
+        except RegexSyntaxError as exc:
+            raise SpecError(f"Invalid regex {regex!r}: {exc}") from exc
+    except ImportError:
+        pass
+
+
 def load_spec(source: str | Path) -> TokenSpec:
-    """Load and validate a token specification from a JSON file path or a
-    JSON string.
+    raw_text: str
+    if isinstance(source, Path):
+        try:
+            raw_text = source.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise SpecError(f"Could not read spec file {source}: {exc}") from exc
+    elif isinstance(source, str):
+        stripped = source.lstrip()
+        if stripped.startswith("{") or stripped.startswith("["):
+            raw_text = source
+        else:
+            path = Path(source)
+            try:
+                raw_text = path.read_text(encoding="utf-8")
+            except OSError as exc:
+                raise SpecError(f"Could not read spec file {source}: {exc}") from exc
+    else:
+        raise SpecError("Spec source must be a file path or JSON string.")
 
-    Must raise SpecError (with a helpful message) for:
-      - malformed JSON
-      - missing/empty "tokens" list
-      - duplicate token names
-      - empty regex strings
-      - regexes that can match the empty string (tokens must be non-empty)
-      - unknown shorthand classes or unbalanced parentheses
+    try:
+        data = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        raise SpecError(f"Malformed JSON in token specification: {exc}") from exc
 
-    Returns a TokenSpec preserving the declared order (order defines
-    priority for maximal-munch tie-breaking: earlier = higher priority).
-    """
-    # TODO(PART A1): implement
-    raise NotImplementedError("load_spec is not implemented yet (Part A1)")
+    if not isinstance(data, dict) or "tokens" not in data:
+        raise SpecError("Token specification JSON must be an object with a 'tokens' list.")
+
+    tokens_raw = data["tokens"]
+    if not isinstance(tokens_raw, list) or len(tokens_raw) == 0:
+        raise SpecError("Token specification 'tokens' must be a non-empty list.")
+
+    seen_names: set[str] = set()
+    parsed_tokens: list[TokenClass] = []
+
+    for idx, entry in enumerate(tokens_raw):
+        if not isinstance(entry, dict):
+            raise SpecError(f"Token entry at index {idx} must be a JSON object.")
+
+        name = entry.get("name")
+        regex = entry.get("regex")
+        skip = entry.get("skip", False)
+
+        if not isinstance(name, str) or not name.strip():
+            raise SpecError(f"Token entry at index {idx} is missing a valid 'name'.")
+        if name in seen_names:
+            raise SpecError(f"Duplicate token name: {name!r}")
+        seen_names.add(name)
+
+        if not isinstance(skip, bool):
+            raise SpecError(f"Token {name!r} has non-boolean 'skip' value.")
+
+        _validate_regex_surface(regex)
+        parsed_tokens.append(TokenClass(name=name, regex=regex, skip=skip))
+
+    return TokenSpec(tokens=parsed_tokens)
