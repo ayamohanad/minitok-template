@@ -47,10 +47,12 @@ def parse(regex: str) -> _Node:
 
     def parse_star() -> _Node:
         nonlocal pos
+        is_grouped = pos < n and regex[pos] == "("
         node = parse_atom()
         while pos < n and regex[pos] == "*":
             pos += 1
-            node = _Node(kind="plus", children=[node])
+            kind = "star" if is_grouped else "plus"
+            node = _Node(kind=kind, children=[node])
         return node
 
     def parse_atom() -> _Node:
@@ -163,6 +165,17 @@ def compile_regex(regex: str) -> NFA:
             e = new_state()
             cs, ce = build(node.children[0])
             add_trans(s, EPS, cs)
+            add_trans(ce, EPS, cs)
+            add_trans(ce, EPS, e)
+            return s, e
+
+        if node.kind == "star":
+            assert node.children and len(node.children) == 1
+            s = new_state()
+            e = new_state()
+            cs, ce = build(node.children[0])
+            add_trans(s, EPS, cs)
+            add_trans(s, EPS, e)
             add_trans(ce, EPS, cs)
             add_trans(ce, EPS, e)
             return s, e
