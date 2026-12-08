@@ -73,8 +73,52 @@ def eps_closure(nfa: NFA, states: set[int]) -> set[int]:
 
 
 def determinize(nfa: NFA, label_of: dict[int, str], priority: list[str]) -> DFA:
-    raise NotImplementedError("determinize is not implemented yet")
+    start_set = frozenset(eps_closure(nfa, {nfa.start}))
+    state_ids = {start_set: 0}
+    pending = [start_set]
 
+    dfa = DFA()
+    dfa.start = 0
+    dfa.alphabet = nfa.alphabet - {EPS}
+
+    while pending:
+        current = pending.pop(0)
+        current_id = state_ids[current]
+
+        dfa.states.add(current_id)
+        dfa.transitions[current_id] = {}
+
+        labels = {
+            label_of[state]
+            for state in current
+            if state in nfa.accepts and state in label_of
+        }
+
+        for label in priority:
+            if label in labels:
+                dfa.accepts[current_id] = label
+                break
+
+        for ch in sorted(dfa.alphabet):
+            targets = set()
+
+            for state in current:
+                targets.update(
+                    nfa.transitions.get(state, {}).get(ch, set())
+                )
+
+            if not targets:
+                continue
+
+            next_set = frozenset(eps_closure(nfa, targets))
+
+            if next_set not in state_ids:
+                state_ids[next_set] = len(state_ids)
+                pending.append(next_set)
+
+            dfa.transitions[current_id][ch] = state_ids[next_set]
+
+    return dfa
 
 def build_token_dfa(spec: "TokenSpec") -> DFA:
     raise NotImplementedError("build_token_dfa is not implemented yet")
