@@ -42,7 +42,15 @@ class DFA:
     accepts: dict[int, str] = field(default_factory=dict)
 
     def simulate(self, s: str) -> str | None:
-        raise NotImplementedError("DFA.simulate is not implemented yet")
+        current = self.start
+
+        for ch in s:
+            current = self.transitions.get(current, {}).get(ch)
+
+            if current is None:
+                return None
+
+        return self.accepts.get(current)
 
 
 @dataclass
