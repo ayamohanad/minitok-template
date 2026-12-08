@@ -121,8 +121,76 @@ def determinize(nfa: NFA, label_of: dict[int, str], priority: list[str]) -> DFA:
     return dfa
 
 def build_token_dfa(spec: "TokenSpec") -> DFA:
-    raise NotImplementedError("build_token_dfa is not implemented yet")
+    from .regex_compiler import compile_regex
 
+    combined = NFA()
+    combined.start = 0
+    combined.states.add(0)
+    combined.transitions[0] = {EPS: set()}
+
+    label_of = {}
+    next_state = 1
+
+    for token in spec.tokens:
+        nfa = compile_regex(token.regex)
+
+        mapping = {}
+
+        for state in sorted(nfa.states):
+            mapping[state] = next_state
+            next_state += 1
+
+        combined.states.update(mapping.values())
+        combined.alphabet.update(nfa.alphabet)
+
+        for state, edges in nfa.transitions.items():
+            combined.transitions[mapping[state]] = {
+                ch: {mapping[t] for t in targets}
+                for ch, targets in edges.items()
+            }
+
+        combined.transitions[0][EPS].add(
+            mapping[nfa.start]
+        )
+
+        for state in nfa.accepts:
+            new_state = mapping[state]
+            combined.accepts.add(new_state)
+            label_of[new_state] = token.name
+
+    return determinize(combined, label_of, spec.names)
 
 def scan(dfa: DFA, spec: "TokenSpec", text: str) -> list[Token]:
-    raise NotImplementedError("scan is not implemented yet")
+    tokens = []
+    position = 0
+    skip_names = {t.name for t in spec.tokens if t.skip}
+
+    while position < len(text):
+        current = dfa.start
+        last_accept = None
+        last_end = position
+        i = position
+
+        while i < len(text):
+            current = dfa.transitions.get(current, {}).get(text[i])
+
+            if current is None:
+                break
+
+            i += 1
+
+            if current in dfa.accepts:
+                last_accept = dfa.accepts[current]
+                last_end = i
+
+        if last_accept is None:
+            raise ScanError("Invalid token", position)
+
+        if last_accept not in skip_names:
+            tokens.append(
+                Token(last_accept, text[position:last_end], position)
+            )
+
+        position = last_end
+
+    return tokens
