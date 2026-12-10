@@ -131,7 +131,7 @@ def build_token_dfa(spec: "TokenSpec") -> DFA:
     label_of: dict[int, str] = {}
     priority: list[str] = []
 
-    for tok_cls in spec.classes:
+    for tok_cls in spec.tokens:
         priority.append(tok_cls.name)
         sub_nfa = compile_regex(tok_cls.regex)
         alphabet.update(sub_nfa.alphabet - {EPS})
@@ -167,7 +167,7 @@ def build_token_dfa(spec: "TokenSpec") -> DFA:
 
 
 def scan(dfa: DFA, spec: "TokenSpec", text: str) -> list[Token]:
-    skip_names = {cls.name for cls in spec.classes if getattr(cls, "skip", False)}
+    skip_names = {cls.name for cls in spec.tokens if getattr(cls, "skip", False)}
     tokens: list[Token] = []
     pos = 0
     n = len(text)
