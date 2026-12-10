@@ -42,14 +42,13 @@ class DFA:
     accepts: dict[int, str] = field(default_factory=dict)
 
     def simulate(self, s: str) -> str | None:
-        current = self.start
-
+        current: int | None = self.start
         for ch in s:
-            current = self.transitions.get(current, {}).get(ch)
-
             if current is None:
                 return None
-
+            current = self.transitions.get(current, {}).get(ch)
+        if current is None:
+            return None
         return self.accepts.get(current)
 
 
@@ -101,7 +100,6 @@ def determinize(nfa: NFA, label_of: dict[int, str], priority: list[str]) -> DFA:
 
         for ch in sorted(dfa.alphabet):
             targets = set()
-
             for state in current:
                 targets.update(
                     nfa.transitions.get(state, {}).get(ch, set())
@@ -120,9 +118,83 @@ def determinize(nfa: NFA, label_of: dict[int, str], priority: list[str]) -> DFA:
 
     return dfa
 
+
 def build_token_dfa(spec: "TokenSpec") -> DFA:
-    raise NotImplementedError("build_token_dfa is not implemented yet")
+    from .regex_compiler import compile_regex
+
+    combined_start = 0
+    next_id = 1
+    states: set[int] = {combined_start}
+    alphabet: set[str] = set()
+    transitions: dict[int, dict[str, set[int]]] = {combined_start: {EPS: set()}}
+    accepts: set[int] = set()
+    label_of: dict[int, str] = {}
+    priority: list[str] = []
+
+    for tok_cls in spec.classes:
+        priority.append(tok_cls.name)
+        sub_nfa = compile_regex(tok_cls.regex)
+        alphabet.update(sub_nfa.alphabet - {EPS})
+
+        remap: dict[int, int] = {}
+        for old_s in sorted(sub_nfa.states):
+            remap[old_s] = next_id
+            states.add(next_id)
+            transitions[next_id] = {}
+            next_id += 1
+
+        transitions[combined_start][EPS].add(remap[sub_nfa.start])
+
+        for old_src, edges in sub_nfa.transitions.items():
+            new_src = remap[old_src]
+            for sym, dsts in edges.items():
+                mapped_dsts = {remap[d] for d in dsts}
+                transitions[new_src].setdefault(sym, set()).update(mapped_dsts)
+
+        for old_acc in sub_nfa.accepts:
+            new_acc = remap[old_acc]
+            accepts.add(new_acc)
+            label_of[new_acc] = tok_cls.name
+
+    combined_nfa = NFA(
+        states=states,
+        alphabet=alphabet,
+        transitions=transitions,
+        start=combined_start,
+        accepts=accepts,
+    )
+    return determinize(combined_nfa, label_of, priority)
 
 
 def scan(dfa: DFA, spec: "TokenSpec", text: str) -> list[Token]:
-    raise NotImplementedError("scan is not implemented yet")
+    skip_names = {cls.name for cls in spec.classes if getattr(cls, "skip", False)}
+    tokens: list[Token] = []
+    pos = 0
+    n = len(text)
+
+    while pos < n:
+        state: int | None = dfa.start
+        last_accept_label: str | None = dfa.accepts.get(state)
+        last_accept_end: int | None = pos if last_accept_label is not None else None
+
+        idx = pos
+        while idx < n:
+            ch = text[idx]
+            nxt = dfa.transitions.get(state, {}).get(ch)
+            if nxt is None:
+                break
+            state = nxt
+            idx += 1
+            if state in dfa.accepts:
+                last_accept_label = dfa.accepts[state]
+                last_accept_end = idx
+
+        if last_accept_label is None or last_accept_end is None or last_accept_end == pos:
+            raise ScanError(f"Unexpected character {text[pos]!r} at position {pos}", pos)
+
+        lexeme = text[pos:last_accept_end]
+        if last_accept_label not in skip_names:
+            tokens.append(Token(type=last_accept_label, lexeme=lexeme, position=pos))
+        pos = last_accept_end
+
+    return tokens
