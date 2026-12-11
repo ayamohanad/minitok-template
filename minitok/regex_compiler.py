@@ -45,7 +45,7 @@ def parse(regex: str) -> _Node:
             return items[0]
         return _Node(kind="concat", children=items)
 
-   def parse_star() -> _Node:
+    def parse_star() -> _Node:
         nonlocal pos
         node = parse_atom()
         while pos < n and regex[pos] == "*":
