@@ -45,14 +45,12 @@ def parse(regex: str) -> _Node:
             return items[0]
         return _Node(kind="concat", children=items)
 
-    def parse_star() -> _Node:
+   def parse_star() -> _Node:
         nonlocal pos
-        is_grouped = pos < n and regex[pos] == "("
         node = parse_atom()
         while pos < n and regex[pos] == "*":
             pos += 1
-            kind = "star" if is_grouped else "plus"
-            node = _Node(kind=kind, children=[node])
+            node = _Node(kind="plus", children=[node])
         return node
 
     def parse_atom() -> _Node:
