@@ -1,190 +1,100 @@
-from __future__ import annotations
+# CANONICAL AUTOGRADING TESTS — DO NOT EDIT.
+# Tampering invalidates autograding (see README §Integrity) and is verified
+# by grading/run_tests.py via SHA-256 checksums.
+"""Part A2 — regex -> NFA compiler (20 pts)."""
 
-import string
-from dataclasses import dataclass
+import unittest
 
-from .automata import EPS, NFA
-
-
-class RegexSyntaxError(ValueError):
-    pass
+from minitok.regex_compiler import RegexSyntaxError, compile_regex
 
 
-@dataclass
-class _Node:
-    kind: str
-    value: str = ""
-    children: list["_Node"] | None = None
+def accepts(regex: str, s: str) -> bool:
+    return compile_regex(regex).simulate(s)
 
 
-def parse(regex: str) -> _Node:
-    if not isinstance(regex, str) or regex == "":
-        raise RegexSyntaxError("Regular expression must be a non-empty string.")
+class TestSingleConstructs(unittest.TestCase):
+    def test_literal(self):
+        nfa = compile_regex("a")
+        self.assertTrue(nfa.simulate("a"))
+        self.assertFalse(nfa.simulate("b"))
+        self.assertFalse(nfa.simulate(""))
 
-    pos = 0
-    n = len(regex)
+    def test_union(self):
+        self.assertTrue(accepts("a|b", "a"))
+        self.assertTrue(accepts("a|b", "b"))
+        self.assertFalse(accepts("a|b", "ab"))
 
-    def parse_union() -> _Node:
-        nonlocal pos
-        branches = [parse_concat()]
-        while pos < n and regex[pos] == "|":
-            pos += 1
-            branches.append(parse_concat())
-        if len(branches) == 1:
-            return branches[0]
-        return _Node(kind="union", children=branches)
+    def test_concat(self):
+        self.assertTrue(accepts("ab", "ab"))
+        self.assertFalse(accepts("ab", "a"))
+        self.assertFalse(accepts("ab", "ba"))
 
-    def parse_concat() -> _Node:
-        nonlocal pos
-        items: list[_Node] = []
-        while pos < n and regex[pos] not in ("|", ")"):
-            items.append(parse_star())
-        if not items:
-            raise RegexSyntaxError(f"Empty branch or unexpected operator at position {pos} in {regex!r}")
-        if len(items) == 1:
-            return items[0]
-        return _Node(kind="concat", children=items)
+    def test_star_is_one_or_more(self):
+        # In this spec, postfix * means "one or more" (plus).
+        self.assertTrue(accepts("a*", "a"))
+        self.assertTrue(accepts("a*", "aaa"))
+        self.assertFalse(accepts("a*", ""))
+        self.assertFalse(accepts("a*", "b"))
 
-    def parse_star() -> _Node:
-        nonlocal pos
-        node = parse_atom()
-        while pos < n and regex[pos] == "*":
-            pos += 1
-            node = _Node(kind="plus", children=[node])
-        return node
+    def test_grouping(self):
+        self.assertTrue(accepts("(a|b)c", "ac"))
+        self.assertTrue(accepts("(a|b)c", "bc"))
+        self.assertFalse(accepts("(a|b)c", "c"))
 
-    def parse_atom() -> _Node:
-        nonlocal pos
-        if pos >= n:
-            raise RegexSyntaxError(f"Unexpected end of regex in {regex!r}")
+    def test_class_digit(self):
+        self.assertTrue(accepts("<digit>*", "0"))
+        self.assertTrue(accepts("<digit>*", "987"))
+        self.assertFalse(accepts("<digit>*", "12a"))
 
-        ch = regex[pos]
-
-        if ch == "(":
-            pos += 1
-            inner = parse_union()
-            if pos >= n or regex[pos] != ")":
-                raise RegexSyntaxError(f"Unclosed '(' in {regex!r}")
-            pos += 1
-            return inner
-
-        if ch == ")" or ch == "|" or ch == "*":
-            raise RegexSyntaxError(f"Unexpected '{ch}' at position {pos} in {regex!r}")
-
-        if ch == "\\":
-            pos += 1
-            if pos >= n:
-                raise RegexSyntaxError(f"Trailing backslash in {regex!r}")
-            escaped = regex[pos]
-            pos += 1
-            return _Node(kind="literal", value=escaped)
-
-        if ch == "<":
-            close_idx = regex.find(">", pos + 1)
-            if close_idx != -1:
-                inner_tag = regex[pos + 1 : close_idx]
-                if inner_tag.isalpha():
-                    tag = regex[pos : close_idx + 1]
-                    if tag == "<letter>":
-                        pos = close_idx + 1
-                        return _Node(kind="class", value="letter")
-                    if tag == "<digit>":
-                        pos = close_idx + 1
-                        return _Node(kind="class", value="digit")
-                    raise RegexSyntaxError(f"Unknown character class {tag!r} in {regex!r}")
-
-        pos += 1
-        return _Node(kind="literal", value=ch)
-
-    ast = parse_union()
-    if pos != n:
-        raise RegexSyntaxError(f"Unexpected '{regex[pos]}' at position {pos} in {regex!r}")
-    return ast
+    def test_class_letter(self):
+        self.assertTrue(accepts("<letter>", "q"))
+        self.assertFalse(accepts("<letter>", "7"))
 
 
-def compile_regex(regex: str) -> NFA:
-    ast = parse(regex)
+class TestCombined(unittest.TestCase):
+    def test_identifier(self):
+        ok = accepts("<letter>(<letter>|<digit>|_)*", "x_9y")
+        bad = accepts("<letter>(<letter>|<digit>|_)*", "9x")
+        self.assertTrue(ok)
+        self.assertFalse(bad)
 
-    next_state = 0
-    states: set[int] = set()
-    alphabet: set[str] = set()
-    transitions: dict[int, dict[str, set[int]]] = {}
+    def test_operator_union(self):
+        self.assertTrue(accepts("==|=", "=="))
+        self.assertTrue(accepts("==|=", "="))
+        self.assertFalse(accepts("==|=", "==="))
 
-    def new_state() -> int:
-        nonlocal next_state
-        s = next_state
-        next_state += 1
-        states.add(s)
-        transitions[s] = {}
-        return s
+    def test_precedence_star_over_concat(self):
+        # ab* == a(b)(b)* ... here: 'a' followed by one-or-more 'b'
+        self.assertTrue(accepts("ab*", "ab"))
+        self.assertTrue(accepts("ab*", "abb"))
+        self.assertFalse(accepts("ab*", "a"))
+        self.assertFalse(accepts("ab*", "abab"))
 
-    def add_trans(src: int, sym: str, dst: int) -> None:
-        if sym != EPS:
-            alphabet.add(sym)
-        transitions[src].setdefault(sym, set()).add(dst)
+    def test_nested(self):
+        self.assertTrue(accepts("(a|bb)*c", "abbc"))
+        self.assertTrue(accepts("(a|bb)*c", "bbc"))
+        # * is one-or-more: at least one (a|bb) is required before c
+        self.assertFalse(accepts("(a|bb)*c", "c"))
+        self.assertFalse(accepts("(a|bb)*c", "acab"))
 
-    def build(node: _Node) -> tuple[int, int]:
-        if node.kind == "literal":
-            s = new_state()
-            e = new_state()
-            add_trans(s, node.value, e)
-            return s, e
 
-        if node.kind == "class":
-            s = new_state()
-            e = new_state()
-            chars = string.ascii_letters if node.value == "letter" else string.digits
-            for c in chars:
-                add_trans(s, c, e)
-            return s, e
+class TestSyntaxErrors(unittest.TestCase):
+    def test_unbalanced_open(self):
+        with self.assertRaises(RegexSyntaxError):
+            compile_regex("(a|b")
 
-        if node.kind == "concat":
-            assert node.children
-            first_s, prev_e = build(node.children[0])
-            for child in node.children[1:]:
-                cs, ce = build(child)
-                add_trans(prev_e, EPS, cs)
-                prev_e = ce
-            return first_s, prev_e
+    def test_unbalanced_close(self):
+        with self.assertRaises(RegexSyntaxError):
+            compile_regex("a|b)")
 
-        if node.kind == "union":
-            assert node.children
-            s = new_state()
-            e = new_state()
-            for child in node.children:
-                cs, ce = build(child)
-                add_trans(s, EPS, cs)
-                add_trans(ce, EPS, e)
-            return s, e
+    def test_dangling_union(self):
+        with self.assertRaises(RegexSyntaxError):
+            compile_regex("a|")
 
-        if node.kind == "plus":
-            assert node.children and len(node.children) == 1
-            s = new_state()
-            e = new_state()
-            cs, ce = build(node.children[0])
-            add_trans(s, EPS, cs)
-            add_trans(ce, EPS, cs)
-            add_trans(ce, EPS, e)
-            return s, e
+    def test_empty_regex(self):
+        with self.assertRaises(RegexSyntaxError):
+            compile_regex("")
 
-        if node.kind == "star":
-            assert node.children and len(node.children) == 1
-            s = new_state()
-            e = new_state()
-            cs, ce = build(node.children[0])
-            add_trans(s, EPS, cs)
-            add_trans(s, EPS, e)
-            add_trans(ce, EPS, cs)
-            add_trans(ce, EPS, e)
-            return s, e
 
-        raise RegexSyntaxError(f"Unknown AST node kind: {node.kind!r}")
-
-    start_state, accept_state = build(ast)
-    return NFA(
-        states=states,
-        alphabet=alphabet,
-        transitions=transitions,
-        start=start_state,
-        accepts={accept_state},
-    )
+if __name__ == "__main__":
+    unittest.main()
