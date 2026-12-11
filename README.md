@@ -127,3 +127,6 @@ Partial bonus is not awarded; the gate is all-or-nothing.
    run at least once (even if red).
 2. **Final submission:** the last push before the deadline announced on
    Blackboard is graded.
+
+## Tools used
+- AI assistant (Gemini) was used for debugging specific error messages, CLI scaffolding, and prose polishing of the Part B report, in accordance with course integrity guidelines.
